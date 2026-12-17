@@ -1,0 +1,69 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: orders-gateway
+  namespace: orders
+  annotations:
+    alb.networking.azure.io/alb-name: argocd-alb
+    alb.networking.azure.io/alb-namespace: argocd
+spec:
+  gatewayClassName: azure-alb-external
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: orders.singhritesh85.com
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: orders.singhritesh85.com
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: orders-tls-secret
+      allowedRoutes:
+        namespaces:
+          from: Same
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: orders-http-redirect
+  namespace: orders
+spec:
+  parentRefs:
+    - name: orders-gateway
+      namespace: orders
+      sectionName: http
+  hostnames:
+    - orders.singhritesh85.com
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: orders-https-route
+  namespace: orders
+spec:
+  parentRefs:
+    - name: orders-gateway
+      namespace: orders
+      sectionName: https
+  hostnames:
+    - orders.singhritesh85.com
+  rules:
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /
+      backendRefs:
+        - name: frontend
+          port: 80
