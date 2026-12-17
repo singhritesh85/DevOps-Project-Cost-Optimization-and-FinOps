@@ -1,0 +1,465 @@
+# ==============================================================================
+# 1. NAMESPACE
+# ==============================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: orders
+---
+# ==============================================================================
+# 2. NETWORK POLICIES (DEFAULT DENY + DNS + EXPLICIT ALLOWS)
+# ==============================================================================
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-all
+  namespace: orders
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns-and-localdns
+  namespace: orders
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    - to:
+        - ipBlock:
+            cidr: 169.254.10.10/32
+        - ipBlock:
+            cidr: 169.254.10.11/32
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: allow-frontend-ingress-entities
+  namespace: orders
+spec:
+  endpointSelector:
+    matchLabels:
+      app: frontend
+  ingress:
+    - fromEntities:
+        - world
+        - remote-node
+      toPorts:
+        - ports:
+            - port: "80"
+              protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-frontend-egress-to-backend
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: frontend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: backend
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-ingress-from-frontend
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: frontend
+      ports:
+        - protocol: TCP
+          port: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-backend-egress-to-database
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: database
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-database-ingress-from-backend
+  namespace: orders
+spec:
+  podSelector:
+    matchLabels:
+      app: database
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app: backend
+      ports:
+        - protocol: TCP
+          port: 5432
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-egress-https
+  namespace: orders
+spec:
+  podSelector: {}
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.224.0.0/16
+              - 192.168.0.0/16
+              - 10.0.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+---
+# ==============================================================================
+# 3. CONFIGMAPS (APP CODE + NGINX CONFIG)
+# ==============================================================================
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: frontend-config
+  namespace: orders
+data:
+  nginx.conf: |
+    server {
+      listen 80;
+      location / {
+        root /usr/share/nginx/html;
+        index index.html;
+      }
+      location /api/ {
+        proxy_pass http://backend:8080/api/;
+        proxy_set_header Host $host;
+      }
+    }
+  index.html: |
+    <!doctype html>
+    <html>
+    <head>
+      <meta charset="utf-8" />
+      <title>Orders Portal</title>
+      <style>
+        body { font-family: sans-serif; max-width: 600px; margin: 40px auto; }
+        input, button { padding: 8px; margin: 4px 0; }
+        li { padding: 6px 0; border-bottom: 1px solid #ddd; }
+      </style>
+    </head>
+    <body>
+      <h2>Orders Service</h2>
+      <form id="orderForm">
+        <input id="item" placeholder="Item name (e.g. Laptop)" required />
+        <input id="qty" type="number" value="1" min="1" required />
+        <button type="submit">Create Order</button>
+      </form>
+      <p id="status"></p>
+      <ul id="ordersList"></ul>
+      <script>
+        async function loadOrders() {
+          const res = await fetch('/api/orders');
+          const data = await res.json();
+          const list = document.getElementById('ordersList');
+          list.innerHTML = data.map(o => `<li>#${o.id}: ${o.item} (Qty: ${o.quantity})</li>`).join('');
+        }
+        document.getElementById('orderForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const item = document.getElementById('item').value;
+          const quantity = parseInt(document.getElementById('qty').value, 10);
+          const res = await fetch('/api/orders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ item, quantity })
+          });
+          document.getElementById('status').textContent = res.ok ? 'Order saved!' : 'Error saving order';
+          document.getElementById('item').value = '';
+          loadOrders();
+        });
+        loadOrders();
+      </script>
+    </body>
+    </html>
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: backend-code
+  namespace: orders
+data:
+  app.py: |
+    import json, os
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    import psycopg
+
+    DB_DSN = (
+        f"host={os.environ['DB_HOST']} "
+        f"dbname={os.environ['DB_NAME']} "
+        f"user={os.environ['DB_USER']} "
+        f"password={os.environ['DB_PASSWORD']}"
+    )
+
+    def init_db():
+        with psycopg.connect(DB_DSN, autocommit=True) as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS orders (
+                    id SERIAL PRIMARY KEY,
+                    item TEXT NOT NULL,
+                    quantity INT NOT NULL
+                )
+            """)
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code, payload):
+            body = json.dumps(payload).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/health":
+                return self._send(200, {"status": "ok"})
+            if self.path == "/api/orders":
+                with psycopg.connect(DB_DSN) as conn:
+                    rows = conn.execute("SELECT id, item, quantity FROM orders ORDER BY id DESC").fetchall()
+                return self._send(200, [{"id": r[0], "item": r[1], "quantity": r[2]} for r in rows])
+            self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            if self.path == "/api/orders":
+                length = int(self.headers.get("Content-Length", 0))
+                data = json.loads(self.rfile.read(length))
+                with psycopg.connect(DB_DSN, autocommit=True) as conn:
+                    row = conn.execute(
+                        "INSERT INTO orders (item, quantity) VALUES (%s, %s) RETURNING id, item, quantity",
+                        (data["item"], int(data["quantity"]))
+                    ).fetchone()
+                return self._send(201, {"id": row[0], "item": row[1], "quantity": row[2]})
+            self._send(404, {"error": "not found"})
+
+    init_db()
+    HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()
+---
+# ==============================================================================
+# 4. DATABASE DEPLOYMENT & SERVICE (POSTGRESQL - PORT 5432)
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: database
+  namespace: orders
+  labels:
+    app: database
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: database
+  template:
+    metadata:
+      labels:
+        app: database
+    spec:
+      containers:
+        - name: database
+          image: postgres:16-alpine
+          env:
+            - name: POSTGRES_DB
+              value: orders
+            - name: POSTGRES_USER
+              value: orders_user
+            - name: POSTGRES_PASSWORD
+              value: orders_pass_123
+          ports:
+            - containerPort: 5432
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: database
+  namespace: orders
+  labels:
+    app: database
+spec:
+  selector:
+    app: database
+  ports:
+    - protocol: TCP
+      port: 5432
+      targetPort: 5432
+  type: ClusterIP
+---
+# ==============================================================================
+# 5. BACKEND DEPLOYMENT & SERVICE (PYTHON REST API - PORT 8080)
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: backend
+  namespace: orders
+  labels:
+    app: backend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: backend
+  template:
+    metadata:
+      labels:
+        app: backend
+    spec:
+      containers:
+        - name: backend
+          image: python:3.12-slim
+          command: ["/bin/sh", "-c"]
+          args:
+            - pip install --no-cache-dir psycopg[binary] && python /app/app.py
+          env:
+            - name: DB_HOST
+              value: database
+            - name: DB_NAME
+              value: orders
+            - name: DB_USER
+              value: orders_user
+            - name: DB_PASSWORD
+              value: orders_pass_123
+          ports:
+            - containerPort: 8080
+          volumeMounts:
+            - name: code
+              mountPath: /app
+      volumes:
+        - name: code
+          configMap:
+            name: backend-code
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: backend
+  namespace: orders
+  labels:
+    app: backend
+spec:
+  selector:
+    app: backend
+  ports:
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
+  type: ClusterIP
+---
+# ==============================================================================
+# 6. FRONTEND DEPLOYMENT & SERVICE (NGINX - PORT 80)
+# ==============================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  namespace: orders
+  labels:
+    app: frontend
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      containers:
+        - name: frontend
+          image: nginx:1.27-alpine
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: cfg
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: nginx.conf
+            - name: cfg
+              mountPath: /usr/share/nginx/html/index.html
+              subPath: index.html
+      volumes:
+        - name: cfg
+          configMap:
+            name: frontend-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+  namespace: orders
+  labels:
+    app: frontend
+spec:
+  selector:
+    app: frontend
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
+  type: ClusterIP
+  externalTrafficPolicy: Cluster
