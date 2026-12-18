@@ -319,7 +319,9 @@ spec:
     metadata:
       labels:
         app: database
+        azure.workload.identity/use: "true" # Remove if not using Workload Identity
     spec:
+      serviceAccountName: database-sa
       containers:
         - name: database
           image: postgres:16-alpine
@@ -329,9 +331,23 @@ spec:
             - name: POSTGRES_USER
               value: orders_user
             - name: POSTGRES_PASSWORD
-              value: orders_pass_123
+              valueFrom:
+                secretKeyRef:
+                  name: orders-db-secret
+                  key: password
           ports:
             - containerPort: 5432
+          volumeMounts:
+            - name: secrets-store-inline
+              mountPath: /mnt/secrets-store
+              readOnly: true
+      volumes:
+        - name: secrets-store-inline
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: orders-db-kv
 ---
 apiVersion: v1
 kind: Service
