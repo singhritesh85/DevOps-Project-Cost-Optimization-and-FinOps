@@ -399,7 +399,10 @@ spec:
             - name: DB_USER
               value: orders_user
             - name: DB_PASSWORD
-              value: orders_pass_123
+              valueFrom:
+                secretKeyRef:
+                  name: orders-db-secret
+                  key: password
           ports:
             - containerPort: 8080
           volumeMounts:
