@@ -17,7 +17,7 @@ spec:
   volumeMode: Filesystem
   csi:
     driver: pd.csi.storage.gke.io
-    volumeHandle: projects/wise-trainer-244916/zones/asia-south1-a/disks/gke-hyperdisk-for-nfs
+    volumeHandle: projects/XXXX-XXXXXXX-2XXXX6/zones/asia-south1-a/disks/gke-hyperdisk-for-nfs
     fsType: ext4
   nodeAffinity:
     required:
