@@ -17,7 +17,7 @@ spec:
   volumeMode: Filesystem
   csi:
     driver: pd.csi.storage.gke.io
-    volumeHandle: projects/XXXX-XXXXXXX-2XXXX6/zones/asia-south1-a/disks/gke-hyperdisk-for-nfs
+    volumeHandle: projects/XXXX-XXXXXXX-2XXXX6/zones/asia-south1-a/disks/gke-hyperdisk-for-postgresql
     fsType: ext4
   nodeAffinity:
     required:
