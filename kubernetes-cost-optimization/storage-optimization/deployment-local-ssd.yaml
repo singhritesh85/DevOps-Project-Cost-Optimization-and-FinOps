@@ -1,0 +1,44 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: therema
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: local-ssd-demo
+  namespace: therema
+  labels:
+    app: local-ssd-demo
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: local-ssd-demo
+  template:
+    metadata:
+      labels:
+        app: local-ssd-demo
+    spec:
+      nodeSelector:
+        cloud.google.com/gke-ephemeral-storage-local-ssd: "true"
+      containers:
+        - name: app
+          image: busybox:1.36
+          command: ["sh", "-c", "echo 'writing temp data' > /tmp/work/out.txt && sleep 3600"]
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+              ephemeral-storage: "10Gi"
+            limits:
+              cpu: "1"
+              memory: "1Gi"
+              ephemeral-storage: "50Gi"
+          volumeMounts:
+            - name: scratch-vol
+              mountPath: /tmp/work
+      volumes:
+        - name: scratch-vol
+          emptyDir:
+            sizeLimit: 40Gi
