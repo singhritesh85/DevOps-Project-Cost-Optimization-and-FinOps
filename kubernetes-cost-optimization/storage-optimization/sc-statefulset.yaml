@@ -4,6 +4,7 @@ kind: StorageClass
 metadata:
   name: gce-pd-expandable
 provisioner: pd.csi.storage.gke.io
+reclaimPolicy: Delete
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
 ---
