@@ -34,8 +34,8 @@ spec:
   serviceName: mysql
   replicas: 1
   persistentVolumeClaimRetentionPolicy:
-    whenDeleted: Delete
-    whenScaled: Delete
+    whenDeleted: Delete     ### Retain
+    whenScaled: Delete      ### Retain
   selector:
     matchLabels:
       app: mysql
